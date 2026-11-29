@@ -242,9 +242,9 @@ func buildLinkedInGuestSearchURL(term string) (string, error) {
 
 	query := parsedURL.Query()
 	query.Set("keywords", term)
-	query.Set("location", "Brazil")
 	query.Set("geoId", "106057199")
 	query.Set("f_TPR", "r86400")
+	query.Set("sortBy", "DD")
 	query.Set("start", "0")
 	parsedURL.RawQuery = query.Encode()
 
