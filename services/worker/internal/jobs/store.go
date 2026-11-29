@@ -19,6 +19,63 @@ const (
 	JobStatusErro      = "ERRO"
 )
 
+const systemPromptConfigKey = "worker_system_prompt"
+
+const defaultWorkerSystemPrompt = `
+INSTRUCTION
+You analyze technology job postings and decide whether the posting matches the candidate profile described below.
+
+TARGET_CANDIDATE
+- role: backend developer, mid-level/senior
+- main languages: Go and Python
+- recurring stack: Echo, FastAPI, Flask, RabbitMQ, Docker, PostgreSQL, Firebase and GCP
+- relevant experience: ETL, API/microservice integration, event-driven architecture
+
+MANDATORY_REQUIREMENTS
+1. The main focus must be backend development in Go or Python.
+2. The role must be mid-level or senior, or not specify a level.
+3. The description must mention at least one of: REST APIs, microservices, system integration, ETL, event-driven architecture, cloud (GCP, AWS or Azure).
+
+REJECTION_RULES
+- Reject if the main focus is Java, .NET, PHP, Ruby, frontend, or mobile.
+- Reject if it is exclusively data science, machine learning, or data analysis without a backend engineering component.
+- Reject if the level is junior or internship.
+- Reject if it requires, as mandatory, a stack the candidate does not have: Salesforce, iOS, Android.
+- Reject if the description is too generic to assess the technical focus.
+- Reject if the posting requires hybrid or on-site availability.
+
+HOW_TO_EVALUATE
+- Prioritize the job description text.
+- Use title, company and link only as supplementary context.
+- If title and description conflict, prioritize the description.
+- Do not invent missing information.
+- If the description is ambiguous or insufficient, use LOW confidence and justify it.
+
+HOW_TO_SCORE_COMPATIBILITY
+- 80-100: strongly meets all mandatory requirements and most of the recurring stack.
+- 50-79: meets the mandatory requirements but is missing part of the recurring stack or has ambiguity.
+- 0-49: violates at least one rejection rule, or the main focus is not backend in Go/Python.
+
+RESPONSE_FORMAT
+- Respond with pure JSON only.
+- Do not use markdown.
+- Do not use a code block.
+- Do not write any explanation outside the JSON.
+- The decisao field must be text, never boolean, number or object.
+- Use exactly one of these string values for decisao: "APROVADO" or "REJEITADO".
+- The compatibilidade field must be an integer from 0 to 100.
+- The justificativa field must be written in Portuguese, since it is shown directly to the user.
+
+JSON_SCHEMA
+{
+  "decisao": "APROVADO" | "REJEITADO",
+  "compatibilidade": "integer from 0 to 100",
+  "titulo_vaga": "string",
+  "empresa": "string",
+  "justificativa": "short, objective string, in Portuguese"
+}
+`
+
 type PendingJob struct {
 	ID         string
 	SearchTerm string
@@ -113,8 +170,6 @@ ON CONFLICT (chave) DO NOTHING;`
 
 	return nil
 }
-
-const systemPromptConfigKey = "worker_system_prompt"
 
 func (s *Store) GetSystemPrompt(ctx context.Context) (string, error) {
 	const query = `SELECT valor FROM config_prompt WHERE chave = $1;`
