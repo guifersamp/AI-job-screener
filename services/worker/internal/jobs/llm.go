@@ -9,13 +9,14 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 )
 
 var ErrMissingLLMAPIURL = errors.New("LLM_API_URL is not set")
 
-const workerSystemPrompt = `
+const defaultWorkerSystemPrompt = `
 INSTRUCAO
 Voce analisa vagas de tecnologia e decide se a vaga combina com o candidato descrito abaixo.
 
@@ -45,6 +46,11 @@ COMO_AVALIAR
 - Nao invente informacoes ausentes.
 - Se a descricao for ambigua ou insuficiente, use confianca BAIXA e justifique.
 
+COMO_CALCULAR_COMPATIBILIDADE
+- 80-100: atende fortemente todos os requisitos obrigatorios e boa parte do stack recorrente.
+- 50-79: atende os requisitos obrigatorios mas falta parte do stack recorrente ou ha ambiguidade na descricao.
+- 0-49: fere ao menos uma regra de rejeicao ou o foco principal nao e backend em Go/Python.
+
 FORMATO_DE_RESPOSTA
 - Responda com JSON puro.
 - Nao use markdown.
@@ -52,10 +58,12 @@ FORMATO_DE_RESPOSTA
 - Nao escreva nenhuma explicacao fora do JSON.
 - O campo decisao deve ser texto, nunca boolean, numero ou objeto.
 - Use exatamente um destes valores string em decisao: "APROVADO" ou "REJEITADO".
+- O campo compatibilidade deve ser um numero inteiro de 0 a 100.
 
 ESQUEMA_JSON
 {
   "decisao": "APROVADO" | "REJEITADO",
+  "compatibilidade": "numero de 0 a 100",
   "titulo_vaga": "string",
   "empresa": "string",
   "justificativa": "string curta e objetiva"
@@ -66,7 +74,7 @@ const defaultLLMAPIURL = "https://api.siliconflow.com/v1/chat/completions"
 const defaultLLMModel = "deepseek-ai/DeepSeek-V3"
 
 type LLMClient interface {
-	ReviewJob(ctx context.Context, details JobDetails) (JobReview, error)
+	ReviewJob(ctx context.Context, details JobDetails, systemPrompt string) (JobReview, error)
 }
 
 type HTTPStructuredLLMClient struct {
@@ -96,6 +104,7 @@ type llmWrappedResponse struct {
 
 type rawJobReview struct {
 	Decision       any `json:"decisao"`
+	Compatibility  any `json:"compatibilidade"`
 	JobTitle       any `json:"titulo_vaga"`
 	Company        any `json:"empresa"`
 	Classification any `json:"status_processamento"`
@@ -111,7 +120,7 @@ func NewHTTPStructuredLLMClient() *HTTPStructuredLLMClient {
 	}
 }
 
-func (c *HTTPStructuredLLMClient) ReviewJob(ctx context.Context, details JobDetails) (JobReview, error) {
+func (c *HTTPStructuredLLMClient) ReviewJob(ctx context.Context, details JobDetails, systemPrompt string) (JobReview, error) {
 	if c.endpoint == "" {
 		return JobReview{}, ErrMissingLLMAPIURL
 	}
@@ -119,7 +128,7 @@ func (c *HTTPStructuredLLMClient) ReviewJob(ctx context.Context, details JobDeta
 	payload := llmRequest{
 		Model: c.model,
 		Messages: []llmMessage{
-			{Role: "system", Content: workerSystemPrompt},
+			{Role: "system", Content: systemPrompt},
 			{Role: "user", Content: buildJobReviewPrompt(details)},
 		},
 	}
@@ -238,11 +247,38 @@ func normalizeRawJobReview(raw rawJobReview) (JobReview, error) {
 
 	return JobReview{
 		Decision:       decision,
+		Compatibility:  normalizeCompatibility(raw.Compatibility),
 		JobTitle:       stringifyJSONValue(raw.JobTitle),
 		Company:        stringifyJSONValue(raw.Company),
 		Classification: stringifyJSONValue(raw.Classification),
 		Justification:  stringifyJSONValue(raw.Justification),
 	}, nil
+}
+
+func normalizeCompatibility(value any) int {
+	var score float64
+	switch typed := value.(type) {
+	case float64:
+		score = typed
+	case string:
+		trimmed := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(typed), "%"))
+		parsed, err := strconv.ParseFloat(trimmed, 64)
+		if err != nil {
+			return 0
+		}
+		score = parsed
+	default:
+		return 0
+	}
+
+	if score < 0 {
+		return 0
+	}
+	if score > 100 {
+		return 100
+	}
+
+	return int(score)
 }
 
 func normalizeDecision(value any) (string, error) {

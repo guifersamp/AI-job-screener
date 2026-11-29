@@ -25,6 +25,7 @@ var companyNamePattern = regexp.MustCompile(`(?s)<a[^>]*class="[^"]*topcard__org
 
 type JobReview struct {
 	Decision       string `json:"decisao"`
+	Compatibility  int    `json:"compatibilidade"`
 	JobTitle       string `json:"titulo_vaga"`
 	Company        string `json:"empresa"`
 	Justification  string `json:"justificativa"`
@@ -83,9 +84,15 @@ func (p *Processor) Run(ctx context.Context) error {
 		return err
 	}
 
+	systemPrompt, err := p.store.GetSystemPrompt(ctx)
+	if err != nil {
+		p.logger.Warn("fallback to default system prompt", "error", err)
+		systemPrompt = defaultWorkerSystemPrompt
+	}
+
 	p.logger.Info("pending jobs loaded", "count", len(pendingJobs))
 	for index, pendingJob := range pendingJobs {
-		if err := p.processJob(ctx, pendingJob); err != nil {
+		if err := p.processJob(ctx, pendingJob, systemPrompt); err != nil {
 			p.logger.Error("job processing failed", "job_id", pendingJob.ID, "error", err)
 		}
 
@@ -99,7 +106,7 @@ func (p *Processor) Run(ctx context.Context) error {
 	return nil
 }
 
-func (p *Processor) processJob(ctx context.Context, pendingJob PendingJob) error {
+func (p *Processor) processJob(ctx context.Context, pendingJob PendingJob, systemPrompt string) error {
 	logger := p.logger.With("job_id", pendingJob.ID)
 	logger.Info("processing job started", "search_term", pendingJob.SearchTerm)
 
@@ -112,7 +119,7 @@ func (p *Processor) processJob(ctx context.Context, pendingJob PendingJob) error
 		return wrapped
 	}
 
-	review, err := p.llm.ReviewJob(ctx, details)
+	review, err := p.llm.ReviewJob(ctx, details, systemPrompt)
 	if err != nil {
 		wrapped := fmt.Errorf("review job with llm: %w", err)
 		if markErr := p.store.MarkJobErro(ctx, pendingJob.ID, wrapped.Error()); markErr != nil {

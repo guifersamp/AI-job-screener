@@ -80,7 +80,20 @@ ALTER TABLE vagas
 	ADD COLUMN IF NOT EXISTS titulo_vaga TEXT,
 	ADD COLUMN IF NOT EXISTS empresa TEXT,
 	ADD COLUMN IF NOT EXISTS link_aplicacao TEXT,
-	ADD COLUMN IF NOT EXISTS data_processamento TIMESTAMPTZ;`
+	ADD COLUMN IF NOT EXISTS data_processamento TIMESTAMPTZ,
+	ADD COLUMN IF NOT EXISTS compatibilidade INTEGER;`
+
+	const createConfigTableQuery = `
+CREATE TABLE IF NOT EXISTS config_prompt (
+	chave TEXT PRIMARY KEY,
+	valor TEXT NOT NULL,
+	atualizado_em TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);`
+
+	const seedConfigQuery = `
+INSERT INTO config_prompt (chave, valor)
+VALUES ($1, $2)
+ON CONFLICT (chave) DO NOTHING;`
 
 	if _, err := s.pool.Exec(ctx, createTableQuery); err != nil {
 		return fmt.Errorf("ensure vagas table: %w", err)
@@ -90,7 +103,28 @@ ALTER TABLE vagas
 		return fmt.Errorf("ensure vagas columns: %w", err)
 	}
 
+	if _, err := s.pool.Exec(ctx, createConfigTableQuery); err != nil {
+		return fmt.Errorf("ensure config_prompt table: %w", err)
+	}
+
+	if _, err := s.pool.Exec(ctx, seedConfigQuery, systemPromptConfigKey, defaultWorkerSystemPrompt); err != nil {
+		return fmt.Errorf("seed config_prompt: %w", err)
+	}
+
 	return nil
+}
+
+const systemPromptConfigKey = "worker_system_prompt"
+
+func (s *Store) GetSystemPrompt(ctx context.Context) (string, error) {
+	const query = `SELECT valor FROM config_prompt WHERE chave = $1;`
+
+	var prompt string
+	if err := s.pool.QueryRow(ctx, query, systemPromptConfigKey).Scan(&prompt); err != nil {
+		return "", fmt.Errorf("query system prompt: %w", err)
+	}
+
+	return prompt, nil
 }
 
 func (s *Store) FetchPendingJobs(ctx context.Context) ([]PendingJob, error) {
@@ -130,6 +164,7 @@ SET status_processamento = $2,
 	titulo_vaga = $4,
 	empresa = $5,
 	link_aplicacao = $6,
+	compatibilidade = $7,
 	data_processamento = NOW()
 WHERE id_vaga = $1;`
 
@@ -142,6 +177,7 @@ WHERE id_vaga = $1;`
 		review.JobTitle,
 		review.Company,
 		applicationLink,
+		review.Compatibility,
 	); err != nil {
 		return fmt.Errorf("mark job %s as processed: %w", jobID, err)
 	}
