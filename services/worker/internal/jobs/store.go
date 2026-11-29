@@ -184,14 +184,15 @@ func (s *Store) GetSystemPrompt(ctx context.Context) (string, error) {
 	return prompt, nil
 }
 
-func (s *Store) FetchPendingJobs(ctx context.Context) ([]PendingJob, error) {
+func (s *Store) FetchPendingJobs(ctx context.Context, limit int) ([]PendingJob, error) {
 	const pendingJobsQuery = `
 SELECT id_vaga, termo_busca
 FROM vagas
 WHERE status_processamento = $1
-ORDER BY data_captura ASC;`
+ORDER BY data_captura ASC
+LIMIT $2;`
 
-	rows, err := s.pool.Query(ctx, pendingJobsQuery, JobStatusPending)
+	rows, err := s.pool.Query(ctx, pendingJobsQuery, JobStatusPending, limit)
 	if err != nil {
 		return nil, fmt.Errorf("query pending jobs: %w", err)
 	}

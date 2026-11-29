@@ -9,12 +9,16 @@ import (
 	"log/slog"
 	"math/rand"
 	"net/http"
+	"os"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 )
 
 const linkedInJobPostingURL = "https://www.linkedin.com/jobs-guest/jobs/api/jobPosting/%s"
+
+const defaultWorkerBatchSize = 20
 
 const browserUserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Safari/537.36"
 
@@ -67,6 +71,20 @@ func NewProcessor(logger *slog.Logger) (*Processor, error) {
 	}, nil
 }
 
+func workerBatchSize() int {
+	value := strings.TrimSpace(os.Getenv("WORKER_BATCH_SIZE"))
+	if value == "" {
+		return defaultWorkerBatchSize
+	}
+
+	parsed, err := strconv.Atoi(value)
+	if err != nil || parsed <= 0 {
+		return defaultWorkerBatchSize
+	}
+
+	return parsed
+}
+
 func (p *Processor) Close() {
 	if p == nil || p.store == nil {
 		return
@@ -79,7 +97,7 @@ func (p *Processor) Run(ctx context.Context) error {
 	p.logger.Info("worker started")
 	defer p.logger.Info("worker finished")
 
-	pendingJobs, err := p.store.FetchPendingJobs(ctx)
+	pendingJobs, err := p.store.FetchPendingJobs(ctx, workerBatchSize())
 	if err != nil {
 		return err
 	}
