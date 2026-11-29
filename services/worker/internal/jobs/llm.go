@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/rand"
 	"net/http"
 	"os"
 	"strconv"
@@ -20,6 +21,9 @@ var ErrMissingLLMAPIURL = errors.New("LLM_API_URL is not set")
 const defaultLLMAPIURL = "https://api.siliconflow.com/v1/chat/completions"
 const defaultLLMModel = "deepseek-ai/DeepSeek-V3"
 
+const llmMaxRetries = 2
+const llmBaseBackoff = 5 * time.Second
+
 type LLMClient interface {
 	ReviewJob(ctx context.Context, details JobDetails, systemPrompt string) (JobReview, error)
 }
@@ -29,6 +33,7 @@ type HTTPStructuredLLMClient struct {
 	endpoint   string
 	apiKey     string
 	model      string
+	rand       *rand.Rand
 }
 
 type llmRequest struct {
@@ -64,10 +69,51 @@ func NewHTTPStructuredLLMClient() *HTTPStructuredLLMClient {
 		endpoint:   fallbackEnv("LLM_API_URL", defaultLLMAPIURL),
 		apiKey:     strings.TrimSpace(os.Getenv("LLM_API_KEY")),
 		model:      fallbackEnv("LLM_MODEL", defaultLLMModel),
+		rand:       rand.New(rand.NewSource(time.Now().UnixNano())),
 	}
 }
 
 func (c *HTTPStructuredLLMClient) ReviewJob(ctx context.Context, details JobDetails, systemPrompt string) (JobReview, error) {
+	var lastErr error
+	for attempt := 0; attempt <= llmMaxRetries; attempt++ {
+		if attempt > 0 {
+			if err := c.sleepBackoff(ctx, attempt); err != nil {
+				return JobReview{}, err
+			}
+		}
+
+		review, err := c.doReviewJob(ctx, details, systemPrompt)
+		if err == nil {
+			return review, nil
+		}
+
+		lastErr = err
+		if !isRetryableLLMError(err) {
+			return JobReview{}, err
+		}
+	}
+
+	return JobReview{}, lastErr
+}
+
+func (c *HTTPStructuredLLMClient) sleepBackoff(ctx context.Context, attempt int) error {
+	backoff := llmBaseBackoff * time.Duration(1<<(attempt-1))
+	jitter := time.Duration(c.rand.Intn(2000)) * time.Millisecond
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(backoff + jitter):
+		return nil
+	}
+}
+
+var errLLMRetryable = errors.New("llm request transient failure")
+
+func isRetryableLLMError(err error) bool {
+	return errors.Is(err, errLLMRetryable)
+}
+
+func (c *HTTPStructuredLLMClient) doReviewJob(ctx context.Context, details JobDetails, systemPrompt string) (JobReview, error) {
 	if c.endpoint == "" {
 		return JobReview{}, ErrMissingLLMAPIURL
 	}
@@ -96,13 +142,17 @@ func (c *HTTPStructuredLLMClient) ReviewJob(ctx context.Context, details JobDeta
 
 	response, err := c.httpClient.Do(request)
 	if err != nil {
-		return JobReview{}, fmt.Errorf("perform llm request: %w", err)
+		return JobReview{}, fmt.Errorf("perform llm request: %w: %w", errLLMRetryable, err)
 	}
 	defer response.Body.Close()
 
 	responseBody, err := io.ReadAll(response.Body)
 	if err != nil {
 		return JobReview{}, fmt.Errorf("read llm response: %w", err)
+	}
+
+	if response.StatusCode == http.StatusTooManyRequests || response.StatusCode >= http.StatusInternalServerError {
+		return JobReview{}, fmt.Errorf("llm request failed with status %d: %s: %w", response.StatusCode, strings.TrimSpace(string(responseBody)), errLLMRetryable)
 	}
 
 	if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices {

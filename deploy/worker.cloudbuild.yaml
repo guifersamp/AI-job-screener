@@ -35,6 +35,8 @@ steps:
       - ${_REGION}-docker.pkg.dev/$PROJECT_ID/${_AR_REPOSITORY}/${_IMAGE_NAME}:$COMMIT_SHA
       - --region
       - ${_REGION}
+      - --task-timeout
+      - "1800"
       - --set-env-vars
       - LLM_MODEL=${_LLM_MODEL},LLM_API_URL=${_LLM_API_URL}
       - --set-secrets
