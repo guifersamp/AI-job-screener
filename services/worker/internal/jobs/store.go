@@ -19,6 +19,13 @@ const (
 	JobStatusErro      = "ERRO"
 )
 
+// Source identifiers persisted in the "fonte" column. Keep these in sync
+// with the constants of the same name in services/function/internal/jobs.
+const (
+	SourceLinkedIn = "linkedin"
+	SourceJobicy   = "jobicy"
+)
+
 const systemPromptConfigKey = "worker_system_prompt"
 
 const defaultWorkerSystemPrompt = `
@@ -79,8 +86,13 @@ JSON_SCHEMA
 `
 
 type PendingJob struct {
-	ID         string
-	SearchTerm string
+	ID          string
+	Source      string
+	SearchTerm  string
+	Title       string
+	Company     string
+	Description string
+	ApplyURL    string
 }
 
 type Store struct {
@@ -127,7 +139,8 @@ func (s *Store) Close() {
 func (s *Store) ensureSchema(ctx context.Context) error {
 	const createTableQuery = `
 CREATE TABLE IF NOT EXISTS vagas (
-	id_vaga TEXT PRIMARY KEY,
+	id_vaga TEXT NOT NULL,
+	fonte TEXT NOT NULL DEFAULT 'linkedin',
 	termo_busca TEXT NOT NULL,
 	status_processamento TEXT NOT NULL DEFAULT 'PENDENTE',
 	data_captura TIMESTAMPTZ NOT NULL DEFAULT NOW()
@@ -138,9 +151,35 @@ ALTER TABLE vagas
 	ADD COLUMN IF NOT EXISTS justificativa TEXT,
 	ADD COLUMN IF NOT EXISTS titulo_vaga TEXT,
 	ADD COLUMN IF NOT EXISTS empresa TEXT,
+	ADD COLUMN IF NOT EXISTS descricao TEXT,
 	ADD COLUMN IF NOT EXISTS link_aplicacao TEXT,
 	ADD COLUMN IF NOT EXISTS data_processamento TIMESTAMPTZ,
-	ADD COLUMN IF NOT EXISTS compatibilidade INTEGER;`
+	ADD COLUMN IF NOT EXISTS compatibilidade INTEGER,
+	ADD COLUMN IF NOT EXISTS fonte TEXT NOT NULL DEFAULT 'linkedin';`
+
+	// Same migration as services/function/internal/jobs.Store.ensureSchema —
+	// both services own and bootstrap the same "vagas" table independently,
+	// so both need to promote the primary key to (fonte, id_vaga) now that
+	// IDs are only unique within a source, not globally.
+	const migratePrimaryKeyQuery = `
+DO $$
+DECLARE
+	current_pk_name text;
+BEGIN
+	IF NOT EXISTS (
+		SELECT 1 FROM pg_constraint WHERE conname = 'vagas_pkey_fonte_id'
+	) THEN
+		SELECT conname INTO current_pk_name
+		FROM pg_constraint
+		WHERE conrelid = 'vagas'::regclass AND contype = 'p';
+
+		IF current_pk_name IS NOT NULL THEN
+			EXECUTE format('ALTER TABLE vagas DROP CONSTRAINT %I', current_pk_name);
+		END IF;
+
+		ALTER TABLE vagas ADD CONSTRAINT vagas_pkey_fonte_id PRIMARY KEY (fonte, id_vaga);
+	END IF;
+END $$;`
 
 	const createConfigTableQuery = `
 CREATE TABLE IF NOT EXISTS config_prompt (
@@ -160,6 +199,10 @@ ON CONFLICT (chave) DO NOTHING;`
 
 	if _, err := s.pool.Exec(ctx, alterTableQuery); err != nil {
 		return fmt.Errorf("ensure vagas columns: %w", err)
+	}
+
+	if _, err := s.pool.Exec(ctx, migratePrimaryKeyQuery); err != nil {
+		return fmt.Errorf("migrate vagas primary key: %w", err)
 	}
 
 	if _, err := s.pool.Exec(ctx, createConfigTableQuery); err != nil {
@@ -186,7 +229,7 @@ func (s *Store) GetSystemPrompt(ctx context.Context) (string, error) {
 
 func (s *Store) FetchPendingJobs(ctx context.Context, limit int) ([]PendingJob, error) {
 	const pendingJobsQuery = `
-SELECT id_vaga, termo_busca
+SELECT id_vaga, fonte, termo_busca, COALESCE(titulo_vaga, ''), COALESCE(empresa, ''), COALESCE(descricao, ''), COALESCE(link_aplicacao, '')
 FROM vagas
 WHERE status_processamento = $1
 ORDER BY data_captura ASC
@@ -201,7 +244,7 @@ LIMIT $2;`
 	pendingJobs := make([]PendingJob, 0)
 	for rows.Next() {
 		var job PendingJob
-		if err := rows.Scan(&job.ID, &job.SearchTerm); err != nil {
+		if err := rows.Scan(&job.ID, &job.Source, &job.SearchTerm, &job.Title, &job.Company, &job.Description, &job.ApplyURL); err != nil {
 			return nil, fmt.Errorf("scan pending job: %w", err)
 		}
 		pendingJobs = append(pendingJobs, job)
@@ -214,22 +257,23 @@ LIMIT $2;`
 	return pendingJobs, nil
 }
 
-func (s *Store) MarkJobProcessed(ctx context.Context, jobID string, review JobReview, applicationLink string) error {
+func (s *Store) MarkJobProcessed(ctx context.Context, jobID string, source string, review JobReview, applicationLink string) error {
 	const processedQuery = `
 UPDATE vagas
-SET status_processamento = $2,
-	justificativa = $3,
-	titulo_vaga = $4,
-	empresa = $5,
-	link_aplicacao = $6,
-	compatibilidade = $7,
+SET status_processamento = $3,
+	justificativa = $4,
+	titulo_vaga = $5,
+	empresa = $6,
+	link_aplicacao = $7,
+	compatibilidade = $8,
 	data_processamento = NOW()
-WHERE id_vaga = $1;`
+WHERE id_vaga = $1 AND fonte = $2;`
 
 	if _, err := s.pool.Exec(
 		ctx,
 		processedQuery,
 		jobID,
+		source,
 		JobStatusProcessed,
 		review.Justification,
 		review.JobTitle,
@@ -237,22 +281,22 @@ WHERE id_vaga = $1;`
 		applicationLink,
 		review.Compatibility,
 	); err != nil {
-		return fmt.Errorf("mark job %s as processed: %w", jobID, err)
+		return fmt.Errorf("mark job %s/%s as processed: %w", source, jobID, err)
 	}
 
 	return nil
 }
 
-func (s *Store) MarkJobErro(ctx context.Context, jobID string, justification string) error {
+func (s *Store) MarkJobErro(ctx context.Context, jobID string, source string, justification string) error {
 	const erroQuery = `
 UPDATE vagas
-SET status_processamento = $2,
-	justificativa = $3,
+SET status_processamento = $3,
+	justificativa = $4,
 	data_processamento = NOW()
-WHERE id_vaga = $1;`
+WHERE id_vaga = $1 AND fonte = $2;`
 
-	if _, err := s.pool.Exec(ctx, erroQuery, jobID, JobStatusErro, justification); err != nil {
-		return fmt.Errorf("mark job %s as erro: %w", jobID, err)
+	if _, err := s.pool.Exec(ctx, erroQuery, jobID, source, JobStatusErro, justification); err != nil {
+		return fmt.Errorf("mark job %s/%s as erro: %w", source, jobID, err)
 	}
 
 	return nil

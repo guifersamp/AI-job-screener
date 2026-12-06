@@ -43,6 +43,7 @@ LLM_API_URL=https://api.siliconflow.com/v1/chat/completions
 LLM_API_KEY=your-llm-api-key
 LLM_MODEL=deepseek-ai/DeepSeek-V3
 DISCORD_WEBHOOK_URL=https://discord.com/api/webhooks/your/webhook
+JOBICY_API_KEY=your-jobicy-api-key
 ```
 
 Both services try to load `.env` from the current directory and from the monorepo root.
@@ -105,16 +106,23 @@ The embed includes the job title, company, job ID, decision and application link
 
 - HTTP stack with Echo and middlewares.
 - Endpoint `POST /trigger`.
-- LinkedIn Guest API scraper.
-- Initial job persistence in PostgreSQL with deduplication.
+- Pluggable job source collectors behind a single `Collector` interface (`internal/jobs/collector.go`): LinkedIn Guest API and Jobicy today. Adding a new source means implementing the interface and registering it in `Service` — no other part of the pipeline changes.
+- Initial job persistence in PostgreSQL, deduplicated per source (`fonte` + `id_vaga`).
 
 ### Worker
 
-- Batch read of pending jobs.
-- Enrichment via LinkedIn's public job detail page.
+- Batch read of pending jobs, source-aware (`fonte` column).
+- Enrichment via LinkedIn's public job detail page — only for LinkedIn-sourced jobs. Sources whose collector already captures the full job (Jobicy) skip this step entirely.
 - Integration with an LLM for structured decision-making.
-- Discord webhook notification for every processed job.
+- Discord webhook notification for every processed job, tagged with its source.
 - Status update to `PROCESSADO` or `ERRO`.
+
+## Job sources
+
+| Source | Access | Enrichment in worker? |
+|---|---|---|
+| LinkedIn | Guest API, no key | Yes — fetches the detail page by ID |
+| Jobicy | Public API, `JOBICY_API_KEY` optional (unlocks original apply URL) | No — title, company, description and apply URL are already captured |
 
 ## Isolated deploys
 
@@ -126,21 +134,27 @@ gcloud builds submit --config deploy/function.cloudbuild.yaml .
 
 This pipeline deploys the Cloud Function Gen 2 (runtime `go125`) using only `services/function` as the service source.
 
-Before the first deploy, create a Secret Manager secret with the PostgreSQL connection string:
+Before the first deploy, create a Secret Manager secret with the PostgreSQL connection string and the Jobicy API key:
 
 ```bash
 printf '%s' 'postgresql://user:password@host/database?sslmode=require' | \
 gcloud secrets create DATABASE_URL --data-file=-
+
+printf '%s' 'your-jobicy-api-key' | \
+gcloud secrets create jobicy-api-key --data-file=-
 ```
 
-If the secret already exists and you want to update its value:
+If the secrets already exist and you want to update their values:
 
 ```bash
 printf '%s' 'postgresql://user:password@host/database?sslmode=require' | \
 gcloud secrets versions add DATABASE_URL --data-file=-
+
+printf '%s' 'your-jobicy-api-key' | \
+gcloud secrets versions add jobicy-api-key --data-file=-
 ```
 
-The secret name can be changed at deploy time via the `_DATABASE_URL_SECRET` substitution.
+The secret names can be changed at deploy time via the `_DATABASE_URL_SECRET` and `_JOBICY_API_KEY_SECRET` substitutions. `JOBICY_API_KEY` is only needed for the commercial tier (original apply URL); the function still works without it.
 
 ### Worker
 

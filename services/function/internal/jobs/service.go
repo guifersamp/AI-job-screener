@@ -13,16 +13,19 @@ var ErrNoSearchTerms = errors.New("at least one search term must be provided")
 var defaultSearchTerms = []string{"golang", "python backend"}
 
 type Service struct {
-	logger  *slog.Logger
-	scraper *LinkedInScraper
-	mu      sync.Mutex
-	store   *Store
+	logger     *slog.Logger
+	collectors []Collector
+	mu         sync.Mutex
+	store      *Store
 }
 
 func NewService(logger *slog.Logger) *Service {
 	return &Service{
-		logger:  logger,
-		scraper: NewLinkedInScraper(logger),
+		logger: logger,
+		collectors: []Collector{
+			NewLinkedInScraper(logger),
+			NewJobicyCollector(logger),
+		},
 	}
 }
 
@@ -87,21 +90,28 @@ func (s *Service) runCapture(requestID string, terms []string) {
 		return
 	}
 
-	jobs, err := s.scraper.GetJobIDsFromLinkedIn(context.Background(), terms)
-	if err != nil {
-		logger.Error("job capture encountered errors", "error", err, "captured_jobs", len(jobs))
+	allJobs := make([]CapturedJob, 0)
+	for _, collector := range s.collectors {
+		jobs, err := collector.Search(context.Background(), terms)
+		if err != nil {
+			logger.Error("collector search encountered errors", "source", collector.Source(), "error", err, "jobs_found", len(jobs))
+		} else {
+			logger.Info("collector search finished", "source", collector.Source(), "jobs_found", len(jobs))
+		}
+
+		allJobs = append(allJobs, jobs...)
 	}
 
-	if len(jobs) == 0 {
+	if len(allJobs) == 0 {
 		logger.Warn("job capture finished with no jobs captured")
 		return
 	}
 
-	inserted, err := store.SaveJobsToDatabase(context.Background(), jobs)
+	inserted, err := store.SaveJobsToDatabase(context.Background(), allJobs)
 	if err != nil {
 		logger.Error("job persistence failed", "error", err)
 		return
 	}
 
-	logger.Info("job capture finished", "captured_jobs", len(jobs), "inserted_jobs", inserted)
+	logger.Info("job capture finished", "captured_jobs", len(allJobs), "inserted_jobs", inserted)
 }

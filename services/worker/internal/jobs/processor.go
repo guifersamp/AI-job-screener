@@ -125,13 +125,13 @@ func (p *Processor) Run(ctx context.Context) error {
 }
 
 func (p *Processor) processJob(ctx context.Context, pendingJob PendingJob, systemPrompt string) error {
-	logger := p.logger.With("job_id", pendingJob.ID)
+	logger := p.logger.With("job_id", pendingJob.ID, "source", pendingJob.Source)
 	logger.Info("processing job started", "search_term", pendingJob.SearchTerm)
 
-	details, err := p.fetchJobDetails(ctx, pendingJob.ID)
+	details, err := p.buildJobDetails(ctx, pendingJob)
 	if err != nil {
-		wrapped := fmt.Errorf("fetch linkedin job details: %w", err)
-		if markErr := p.store.MarkJobErro(ctx, pendingJob.ID, wrapped.Error()); markErr != nil {
+		wrapped := fmt.Errorf("build job details: %w", err)
+		if markErr := p.store.MarkJobErro(ctx, pendingJob.ID, pendingJob.Source, wrapped.Error()); markErr != nil {
 			return fmt.Errorf("%w; mark erro: %v", wrapped, markErr)
 		}
 		return wrapped
@@ -140,7 +140,7 @@ func (p *Processor) processJob(ctx context.Context, pendingJob PendingJob, syste
 	review, err := p.llm.ReviewJob(ctx, details, systemPrompt)
 	if err != nil {
 		wrapped := fmt.Errorf("review job with llm: %w", err)
-		if markErr := p.store.MarkJobErro(ctx, pendingJob.ID, wrapped.Error()); markErr != nil {
+		if markErr := p.store.MarkJobErro(ctx, pendingJob.ID, pendingJob.Source, wrapped.Error()); markErr != nil {
 			return fmt.Errorf("%w; mark erro: %v", wrapped, markErr)
 		}
 		return wrapped
@@ -152,27 +152,49 @@ func (p *Processor) processJob(ctx context.Context, pendingJob PendingJob, syste
 	// Evaluate job description
 	if review.Decision != "APROVADO" && review.Decision != "REJEITADO" {
 		wrapped := fmt.Errorf("unexpected review decision %q", review.Decision)
-		if markErr := p.store.MarkJobErro(ctx, pendingJob.ID, wrapped.Error()); markErr != nil {
+		if markErr := p.store.MarkJobErro(ctx, pendingJob.ID, pendingJob.Source, wrapped.Error()); markErr != nil {
 			return fmt.Errorf("%w; mark erro: %v", wrapped, markErr)
 		}
 		return wrapped
 	}
 
 	// Send to discord the job description
-	if err := p.notifier.SendApprovedJob(ctx, pendingJob.ID, review, details.ApplicationLink); err != nil {
+	if err := p.notifier.SendApprovedJob(ctx, pendingJob.ID, pendingJob.Source, review, details.ApplicationLink); err != nil {
 		wrapped := fmt.Errorf("send discord webhook: %w", err)
-		if markErr := p.store.MarkJobErro(ctx, pendingJob.ID, wrapped.Error()); markErr != nil {
+		if markErr := p.store.MarkJobErro(ctx, pendingJob.ID, pendingJob.Source, wrapped.Error()); markErr != nil {
 			return fmt.Errorf("%w; mark erro: %v", wrapped, markErr)
 		}
 		return wrapped
 	}
 
-	if err := p.store.MarkJobProcessed(ctx, pendingJob.ID, review, details.ApplicationLink); err != nil {
+	if err := p.store.MarkJobProcessed(ctx, pendingJob.ID, pendingJob.Source, review, details.ApplicationLink); err != nil {
 		return err
 	}
 
 	logger.Info("processing job finished", "decision", review.Decision)
 	return nil
+}
+
+// buildJobDetails prepares whatever the LLM review needs. LinkedIn's
+// capture only stores an ID, so it still needs a live detail fetch here.
+// Sources that already capture the full job (Jobicy) skip straight to
+// using what was persisted — no second HTTP call needed.
+func (p *Processor) buildJobDetails(ctx context.Context, pendingJob PendingJob) (JobDetails, error) {
+	if pendingJob.Source == SourceLinkedIn {
+		return p.fetchJobDetails(ctx, pendingJob.ID)
+	}
+
+	if pendingJob.Description == "" {
+		return JobDetails{}, fmt.Errorf("captured job %s/%s has no description", pendingJob.Source, pendingJob.ID)
+	}
+
+	return JobDetails{
+		ID:              pendingJob.ID,
+		Title:           pendingJob.Title,
+		Company:         pendingJob.Company,
+		DescriptionText: normalizeHTMLText(pendingJob.Description),
+		ApplicationLink: pendingJob.ApplyURL,
+	}, nil
 }
 
 const linkedInMaxRetries = 3

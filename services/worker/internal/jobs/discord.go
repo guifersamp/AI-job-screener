@@ -49,7 +49,7 @@ const (
 	discordColorRejected = 15158332 // vermelho
 )
 
-func (n *DiscordNotifier) SendApprovedJob(ctx context.Context, jobID string, review JobReview, applicationLink string) error {
+func (n *DiscordNotifier) SendApprovedJob(ctx context.Context, jobID string, source string, review JobReview, applicationLink string) error {
 	if n.webhookURL == "" {
 		return ErrMissingDiscordWebhookURL
 	}
@@ -66,6 +66,7 @@ func (n *DiscordNotifier) SendApprovedJob(ctx context.Context, jobID string, rev
 			Description: fallbackString(review.Justification, "Vaga aprovada pela triagem automatica."),
 			Color:       color,
 			Fields: []discordEmbedField{
+				{Name: "Fonte", Value: sourceDisplayName(source), Inline: true},
 				{Name: "Empresa", Value: fallbackString(review.Company, "Nao informada"), Inline: true},
 				{Name: "ID da vaga", Value: jobID, Inline: true},
 				{Name: "Decisão", Value: fallbackString(review.Decision, "Nao informada"), Inline: true},
@@ -97,4 +98,15 @@ func (n *DiscordNotifier) SendApprovedJob(ctx context.Context, jobID string, rev
 	}
 
 	return nil
+}
+
+func sourceDisplayName(source string) string {
+	switch source {
+	case SourceLinkedIn:
+		return "LinkedIn"
+	case SourceJobicy:
+		return "Jobicy"
+	default:
+		return fallbackString(source, "Desconhecida")
+	}
 }

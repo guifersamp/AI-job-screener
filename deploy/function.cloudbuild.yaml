@@ -4,6 +4,7 @@ substitutions:
   _RUNTIME: go125 # Identificador correto para Go no Cloud Functions
   _ENTRY_POINT: Trigger
   _DATABASE_URL_SECRET: jobot-database-url
+  _JOBICY_API_KEY_SECRET: jobicy-api-key
 
 options:
   logging: CLOUD_LOGGING_ONLY
@@ -27,6 +28,6 @@ steps:
       - --remove-env-vars
       - DATABASE_URL
       - --set-secrets
-      - DATABASE_URL=${_DATABASE_URL_SECRET}:latest
+      - DATABASE_URL=${_DATABASE_URL_SECRET}:latest,JOBICY_API_KEY=${_JOBICY_API_KEY_SECRET}:latest
       #- --set-build-env-vars=GOTOOLCHAIN=local,GOSUMDB=off
       - --trigger-http

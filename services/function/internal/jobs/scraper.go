@@ -24,11 +24,6 @@ const browserUserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/
 var jobPostingCardKeyPattern = regexp.MustCompile(`jobPostingCardKey":"(\d+)"`)
 var jobViewURLPattern = regexp.MustCompile(`/view/[^\"?]*?(\d{6,})`)
 
-type CapturedJob struct {
-	ID         string
-	SearchTerm string
-}
-
 type LinkedInScraper struct {
 	httpClient *http.Client
 	logger     *slog.Logger
@@ -52,7 +47,11 @@ func NewLinkedInScraper(logger *slog.Logger) *LinkedInScraper {
 	}
 }
 
-func (s *LinkedInScraper) GetJobIDsFromLinkedIn(ctx context.Context, terms []string) ([]CapturedJob, error) {
+func (s *LinkedInScraper) Source() string {
+	return SourceLinkedIn
+}
+
+func (s *LinkedInScraper) Search(ctx context.Context, terms []string) ([]CapturedJob, error) {
 	jobs := make([]CapturedJob, 0)
 	seen := make(map[string]struct{})
 	var failedTerms []string
@@ -75,7 +74,7 @@ func (s *LinkedInScraper) GetJobIDsFromLinkedIn(ctx context.Context, terms []str
 			}
 		} else {
 			for _, job := range termJobs {
-				key := job.ID + "|" + job.SearchTerm
+				key := job.ExternalID + "|" + job.SearchTerm
 				if _, exists := seen[key]; exists {
 					continue
 				}
@@ -265,7 +264,7 @@ func parseJobIDs(body string, term string) []CapturedJob {
 		}
 
 		seenIDs[jobID] = struct{}{}
-		matches = append(matches, CapturedJob{ID: jobID, SearchTerm: term})
+		matches = append(matches, CapturedJob{Source: SourceLinkedIn, ExternalID: jobID, SearchTerm: term})
 	}
 
 	for _, groups := range jobPostingCardKeyPattern.FindAllStringSubmatch(body, -1) {
