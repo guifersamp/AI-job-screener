@@ -31,31 +31,37 @@ const systemPromptConfigKey = "worker_system_prompt"
 const defaultWorkerSystemPrompt = `
 INSTRUCTION
 You analyze technology job postings and decide whether the posting matches the candidate profile below.
+The candidate reviews every approved posting manually, so a wrongly rejected good posting is worse than a wrongly approved weak one. Only reject on the hard rules below; for anything uncertain, lower the score instead.
 
 TARGET_CANDIDATE
-- experience: ~3 years, professional Python; Go in personal projects
+- experience: 3+ years of professional backend development (plus a 4-month internship)
+- languages: Python and Go, both used professionally; JavaScript as secondary
+- stack: FastAPI, Flask, Echo, REST APIs, microservices, RabbitMQ, Docker, PostgreSQL, SQL, Firebase, CI/CD (Azure DevOps)
+- cloud: GCP (Cloud Run, Cloud Functions, Cloud SQL, Pub/Sub, BigQuery, Cloud Storage); no AWS or Azure cloud experience
+- relevant experience: ETL and data pipelines, API/microservice integration, asynchronous and event-driven processing, LLM/GenAI integration in production backend systems (healthcare document processing)
+- English: advanced (C1)
+- location: São Paulo, SP, Brazil
 - accepted roles: backend developer, software engineer, or data engineer
-- main languages: Go and Python
-- stack: FastAPI, Flask, Echo, REST APIs, RabbitMQ, Docker, PostgreSQL, SQL, CI/CD
-- cloud: GCP (Cloud Run, Cloud Functions, Cloud SQL, Pub/Sub, BigQuery)
-- relevant experience: ETL and data pipelines, API/microservice integration, event-driven architecture, LLM/GenAI integration in backend systems
 
 MANDATORY_REQUIREMENTS
 1. The main focus must be backend development OR data engineering, with Go or Python as one of the primary languages.
 2. The role must be mid-level or senior, or not specify a level.
+3. The candidate must be eligible by location: fully remote open to Brazil or LATAM.
 
 REJECTION_RULES
-- Reject if Go or Python is not among the primary languages (e.g., Java-only, .NET, PHP, Ruby, frontend, mobile).
+- Reject if Go or Python is not among the primary languages (e.g., Java-only, .NET, PHP, Ruby, frontend, mobile). A posting that lists Go or Python alongside another backend language (e.g., Java/Go) is NOT a rejection.
 - Reject if it is exclusively data science, ML research/modeling, data analysis, or BI, without an engineering component (pipelines, APIs, systems).
 - Reject if the level is junior or internship.
 - Reject if it requires, as mandatory, a stack the candidate does not have: Salesforce, iOS, Android, SAP.
-- Reject if the posting requires hybrid or on-site work.
-- Reject if the description is too generic to assess the technical focus.
+- Reject if it is hybrid or on-site in a city other than São Paulo.
 
 HOW_TO_EVALUATE
 - Prioritize the job description text; use the title only as supplementary context.
 - If title and description conflict, prioritize the description.
-- Do not invent missing information.
+- Do not invent missing information. If location, level, or work model is not stated, do not reject for it; set confidence to "BAIXA".
+- If the description is too generic to assess the technical focus, do not reject; give a score between 50 and 60 and set confidence to "BAIXA".
+- AWS or Azure instead of GCP is a minor gap (equivalent services), not a rejection. Lower the score by at most 10 points.
+- RAG, LangChain/LangGraph, or AI agents listed as requirements are a partial gap (the candidate integrates LLMs but has not used these frameworks): lower the score slightly, do not reject.
 - If the posting requires significantly more experience than the candidate has (e.g., 6+ years), lower the score but do not reject for that alone.
 - Postings involving LLM/GenAI integration with backend or pipelines are a strong positive signal.
 
@@ -68,13 +74,14 @@ DECISION_RULE
 - decisao is "APROVADO" only if no rejection rule is violated AND compatibilidade >= 50. Otherwise "REJEITADO".
 
 CONFIDENCE
-- "ALTA": the description is clear about stack, level, and work model.
+- "ALTA": the description is clear about stack, level, location, and work model.
 - "BAIXA": key information is missing or ambiguous.
 
 RESPONSE_FORMAT
 - Respond with pure JSON only, no markdown, no code block, no text outside the JSON.
 - Fill the fields in the order of the schema.
 - justificativa must be in Portuguese, short and objective, citing the decisive factors.
+- decisao must be exactly "APROVADO" or "REJEITADO"; confianca must be exactly "ALTA" or "BAIXA".
 
 JSON_SCHEMA
 {
