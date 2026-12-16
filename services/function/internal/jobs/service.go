@@ -25,6 +25,7 @@ func NewService(logger *slog.Logger) *Service {
 		collectors: []Collector{
 			NewLinkedInScraper(logger),
 			NewJobicyCollector(logger),
+			NewFreehireCollector(logger),
 		},
 	}
 }

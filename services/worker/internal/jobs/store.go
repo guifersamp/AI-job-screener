@@ -24,6 +24,7 @@ const (
 const (
 	SourceLinkedIn = "linkedin"
 	SourceJobicy   = "jobicy"
+	SourceFreehire = "freehire"
 )
 
 const systemPromptConfigKey = "worker_system_prompt"

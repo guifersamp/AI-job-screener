@@ -7,6 +7,7 @@ import "context"
 const (
 	SourceLinkedIn = "linkedin"
 	SourceJobicy   = "jobicy"
+	SourceFreehire = "freehire"
 )
 
 // CapturedJob is the normalized shape every collector must produce,

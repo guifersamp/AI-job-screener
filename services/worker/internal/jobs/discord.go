@@ -106,6 +106,8 @@ func sourceDisplayName(source string) string {
 		return "LinkedIn"
 	case SourceJobicy:
 		return "Jobicy"
+	case SourceFreehire:
+		return "Freehire"
 	default:
 		return fallbackString(source, "Desconhecida")
 	}

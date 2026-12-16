@@ -106,13 +106,13 @@ The embed includes the job title, company, job ID, decision and application link
 
 - HTTP stack with Echo and middlewares.
 - Endpoint `POST /trigger`.
-- Pluggable job source collectors behind a single `Collector` interface (`internal/jobs/collector.go`): LinkedIn Guest API and Jobicy today. Adding a new source means implementing the interface and registering it in `Service` — no other part of the pipeline changes.
+- Pluggable job source collectors behind a single `Collector` interface (`internal/jobs/collector.go`): LinkedIn Guest API, Jobicy and freehire.me today. Adding a new source means implementing the interface and registering it in `Service` — no other part of the pipeline changes.
 - Initial job persistence in PostgreSQL, deduplicated per source (`fonte` + `id_vaga`).
 
 ### Worker
 
 - Batch read of pending jobs, source-aware (`fonte` column).
-- Enrichment via LinkedIn's public job detail page — only for LinkedIn-sourced jobs. Sources whose collector already captures the full job (Jobicy) skip this step entirely.
+- Enrichment via LinkedIn's public job detail page — only for LinkedIn-sourced jobs. Sources whose collector already captures the full job (Jobicy, freehire.me) skip this step entirely.
 - Integration with an LLM for structured decision-making.
 - Discord webhook notification for every processed job, tagged with its source.
 - Status update to `PROCESSADO` or `ERRO`.
@@ -123,6 +123,7 @@ The embed includes the job title, company, job ID, decision and application link
 |---|---|---|
 | LinkedIn | Guest API, no key | Yes — fetches the detail page by ID |
 | Jobicy | Public API, `JOBICY_API_KEY` optional (unlocks original apply URL) | No — title, company, description and apply URL are already captured |
+| freehire.me | Public API, no key needed (free/guest tier: 300 req/60s per IP, personal & non-commercial use only — see [freehire.me/terms#data-licence](https://freehire.me/terms#data-licence)). `FREEHIRE_API_KEY` optional, only for a paid plan (original apply URL + higher rate limit) | No — title, company, description and apply URL are already captured |
 
 ## Isolated deploys
 
@@ -155,6 +156,8 @@ gcloud secrets versions add jobicy-api-key --data-file=-
 ```
 
 The secret names can be changed at deploy time via the `_DATABASE_URL_SECRET` and `_JOBICY_API_KEY_SECRET` substitutions. `JOBICY_API_KEY` is only needed for the commercial tier (original apply URL); the function still works without it.
+
+`FREEHIRE_API_KEY` is not wired into this Cloud Build pipeline — freehire.me's free/guest tier needs no key at all for personal, non-commercial use (300 requests/60s per IP, no signup). Only add it (as an env var or your own Secret Manager wiring) if you later move to a paid freehire.me plan.
 
 ### Worker
 
