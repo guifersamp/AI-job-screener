@@ -46,6 +46,7 @@ func NewDiscordNotifier() *DiscordNotifier {
 
 const (
 	discordColorApproved = 3066993  // verde
+	discordColorWarning  = 15105570 // laranja
 	discordColorRejected = 15158332 // vermelho
 )
 
@@ -55,8 +56,11 @@ func (n *DiscordNotifier) SendApprovedJob(ctx context.Context, jobID string, sou
 	}
 
 	color := discordColorApproved
-	if review.Decision == "REJEITADO" {
+	switch {
+	case review.Decision == "REJEITADO":
 		color = discordColorRejected
+	case review.Compatibility >= 50 && review.Compatibility < 70:
+		color = discordColorWarning
 	}
 
 	payload := discordWebhookPayload{
