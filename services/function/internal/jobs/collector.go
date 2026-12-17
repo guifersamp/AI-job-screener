@@ -4,6 +4,7 @@ import "context"
 
 // Source identifiers persisted in the "fonte" column. Keep these in sync
 // with the constants of the same name in services/worker/internal/jobs.
+// new COLLECTOR added
 const (
 	SourceLinkedIn = "linkedin"
 	SourceJobicy   = "jobicy"
