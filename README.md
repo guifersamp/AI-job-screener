@@ -139,20 +139,20 @@ Before the first deploy, create a Secret Manager secret with the PostgreSQL conn
 
 ```bash
 printf '%s' 'postgresql://user:password@host/database?sslmode=require' | \
-gcloud secrets create DATABASE_URL --data-file=-
+gcloud secrets create jobot-database-url --data-file=-
 
 printf '%s' 'your-jobicy-api-key' | \
-gcloud secrets create jobicy-api-key --data-file=-
+gcloud secrets create JOBICY_API_KEY --data-file=-
 ```
 
 If the secrets already exist and you want to update their values:
 
 ```bash
 printf '%s' 'postgresql://user:password@host/database?sslmode=require' | \
-gcloud secrets versions add DATABASE_URL --data-file=-
+gcloud secrets versions add jobot-database-url --data-file=-
 
 printf '%s' 'your-jobicy-api-key' | \
-gcloud secrets versions add jobicy-api-key --data-file=-
+gcloud secrets versions add JOBICY_API_KEY --data-file=-
 ```
 
 The secret names can be changed at deploy time via the `_DATABASE_URL_SECRET` and `_JOBICY_API_KEY_SECRET` substitutions. `JOBICY_API_KEY` is only needed for the commercial tier (original apply URL); the function still works without it.
